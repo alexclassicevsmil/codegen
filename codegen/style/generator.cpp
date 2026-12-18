@@ -158,6 +158,45 @@ QString paletteColorValue(const structure::data::color &value) {
 	}
 }
 
+// Corner radii are scaled by the "corner radius" setting at start.
+[[nodiscard]] bool IsCornerRadiusField(const structure::Variable &variable) {
+	if (variable.value.type().tag != Tag::Pixels
+		|| !variable.value.copyOf().isEmpty()
+		|| variable.name.isEmpty()) {
+		return false;
+	}
+	const auto &name = variable.name.back();
+	return (name == "radius")
+		|| (name == "borderRadius")
+		|| (name == "barRadius");
+}
+
+[[nodiscard]] bool IsCornerRadiusVariable(
+		const structure::Variable &variable) {
+	if (variable.value.type().tag != Tag::Pixels
+		|| !variable.value.copyOf().isEmpty()
+		|| variable.name.isEmpty()) {
+		return false;
+	}
+	const auto &name = variable.name.back();
+	if (!name.endsWith("Radius")
+		&& !name.endsWith("RadiusSmall")
+		&& !name.endsWith("RadiusLarge")) {
+		return false;
+	}
+	// Circles, animated blobs and ripples are not corners.
+	const auto skip = {
+		"Blob", "Dot", "Ripple", "Blur", "Signal", "Mark", "MapPin",
+		"Playback", "macWindow", "Pull",
+	};
+	for (const auto part : skip) {
+		if (name.contains(QLatin1String(part))) {
+			return false;
+		}
+	}
+	return true;
+}
+
 } // namespace
 
 Generator::Generator(const structure::Module &module, const QString &destBasePath, const common::ProjectInfo &project, bool isPalette)
@@ -358,7 +397,11 @@ QString Generator::valueAssignmentCode(
 
 		QStringList fields;
 		for (const auto &field : *value.Fields()) {
-			fields.push_back(valueAssignmentCode(field.variable.value));
+			auto code = valueAssignmentCode(field.variable.value);
+			if (!code.isEmpty() && IsCornerRadiusField(field.variable)) {
+				code = "style::internal::ScaleRadius(" + code + ")";
+			}
+			fields.push_back(std::move(code));
 		}
 		return "{ " + fields.join(", ") + " }";
 	} break;
@@ -998,6 +1041,9 @@ void init_" << baseName_ << "(int scale) {\n\
 		auto value = valueAssignmentCode(variable.value);
 		if (value.isEmpty()) {
 			return false;
+		}
+		if (IsCornerRadiusVariable(variable)) {
+			value = "style::internal::ScaleRadius(" + value + ")";
 		}
 		if (!IsValueInHeader(variable.value.type())) {
 			source_->stream() << "\t_" << name << " = " << value << ";\n";
